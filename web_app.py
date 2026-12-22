@@ -17,7 +17,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 2. CSS — Бўлим номларини катталаштириш ва дизайнни яхшилаш
+# 2. CSS — Бўлим номларини катталаштириш ва дизайн
 st.markdown(
     """
 <style>
@@ -143,10 +143,12 @@ LANGS = {
         "lbl_link": "Расмий манба",
         "status_active": "Фаол",
         "status_removed": "Чиқарилган",
-        "filter_title": "Ихтисослик шифри ёки журнал тури бўйича саралаш",
-        "filter_code": "Шифрни танланг ёки киритинг (масалан, 14.00.02):",
-        "filter_type": "Ҳудуд / тури:",
-        "all_opt": "Барчаси",
+        "filter_title": "Мавзу ва ихтисослик шифри бўйича мос журнал танлаш",
+        "filter_code": "Мавжуд шифрлардан танланг:",
+        "filter_topic": "Мақола номи ёки илмий ишингиз мавзусини киритинг:",
+        "filter_topic_ph": "Масалан: Болаларнинг антропометрик кўрсаткичлари / анатомия / педиатрия",
+        "all_codes": "Барча шифрлар",
+        "no_match": "Мос журнал топилмади. Қисқароқ калит сўз ёки бошқа шифр танлаб кўринг.",
         "ai_title": "AI Ассистент ва мақола мослигини таҳлил қилиш",
         "ai_placeholder": "Мақола мавзуси, шифри ёки саволингизни ёзинг...",
         "ai_btn": "Таҳлил қилиш",
@@ -190,10 +192,12 @@ LANGS = {
         "lbl_link": "Официальный источник",
         "status_active": "Активен",
         "status_removed": "Исключён",
-        "filter_title": "Фильтр по шифру специальности и типу журнала",
-        "filter_code": "Введите шифр (например, 14.00.02):",
-        "filter_type": "Регион / тип:",
-        "all_opt": "Все",
+        "filter_title": "Подбор журнала по теме и шифру специальности",
+        "filter_code": "Выберите из доступных шифров:",
+        "filter_topic": "Введите название статьи или тему исследования:",
+        "filter_topic_ph": "Например: Антропометрические показатели детей / анатомия / педиатрия",
+        "all_codes": "Все шифры",
+        "no_match": "Подходящий журнал не найден. Попробуйте другое ключевое слово или шифр.",
         "ai_title": "AI-ассистент и анализ соответствия статьи",
         "ai_placeholder": "Введите тему статьи, шифр или ваш вопрос...",
         "ai_btn": "Анализировать",
@@ -237,10 +241,12 @@ LANGS = {
         "lbl_link": "Official source",
         "status_active": "Active",
         "status_removed": "Removed",
-        "filter_title": "Filter by specialty code and journal type",
-        "filter_code": "Enter specialty code (e.g., 14.00.02):",
-        "filter_type": "Region / type:",
-        "all_opt": "All",
+        "filter_title": "Find a journal by topic and specialty code",
+        "filter_code": "Choose from available codes:",
+        "filter_topic": "Enter your article title or research topic:",
+        "filter_topic_ph": "e.g., Anthropometric indicators of children / anatomy / pediatrics",
+        "all_codes": "All codes",
+        "no_match": "No matching journal found. Try a shorter keyword or another code.",
         "ai_title": "AI Assistant & article fit analysis",
         "ai_placeholder": "Enter your article topic, code, or question...",
         "ai_btn": "Analyze",
@@ -248,7 +254,7 @@ LANGS = {
     },
 }
 
-# 4. Кирилл <-> Лотин транслитерация ва имло хатоси билан қидириш функциялари
+# 4. Кирилл <-> Лотин транслитерация ва имло хатоси билан қидириш
 CYR_TO_LAT = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
     "ж": "j", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
@@ -262,11 +268,8 @@ def normalize_text(text: str) -> str:
     if not text:
         return ""
     s = str(text).lower().strip()
-    out = []
-    for ch in s:
-        out.append(CYR_TO_LAT.get(ch, ch))
+    out = [CYR_TO_LAT.get(ch, ch) for ch in s]
     s = "".join(out)
-    # Ўзбек лотин апострофлари ва ортиқча белгиларни тозалаш
     s = re.sub(r"[ʻ’‘`']", "", s)
     s = re.sub(r"\s+", " ", s)
     return s
@@ -279,18 +282,17 @@ def fuzzy_match(query_norm: str, target_norm: str) -> float:
         return 0.0
     if query_norm in target_norm:
         return 1.0
-    # Сўзма-сўз ўхшашлик
     q_words = query_norm.split()
     t_words = target_norm.split()
     if not q_words or not t_words:
         return 0.0
-    best_scores = []
-    for qw in q_words:
-        best = max((SequenceMatcher(None, qw, tw).ratio() for tw in t_words), default=0.0)
-        best_scores.append(best)
+    best_scores = [
+        max((SequenceMatcher(None, qw, tw).ratio() for tw in t_words), default=0.0)
+        for qw in q_words
+    ]
     return sum(best_scores) / len(best_scores)
 
-# 5. Excel базани юклаш (устун номларини мослашувчан аниқлаш билан)
+# 5. Excel базани юклаш
 DATA_FILE = "vak_tibbiyot.xlsx"
 
 def find_col(columns, keywords):
@@ -307,9 +309,7 @@ def load_database(path: str):
         return pd.DataFrame(), "номаълум", {}
     mtime = os.path.getmtime(path)
     updated_date = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
-    df = pd.read_excel(path, engine="openpyxl")
-    df = df.fillna("")
-
+    df = pd.read_excel(path, engine="openpyxl").fillna("")
     cols = list(df.columns)
     col_map = {
         "name": find_col(cols, ["журнал", "номи", "название", "journal", "name"]) or cols[0],
@@ -324,7 +324,24 @@ def load_database(path: str):
 
 df, db_date, col_map = load_database(DATA_FILE)
 
-# Статистикани ҳисоблаш ("Хорижий" ва "Бошқалар" ни ажратиш билан)
+# Мавжуд шифрлар рўйхатини базадан автоматик йиғиш (масалан, 14.00.02, 14.00.09 ва ҳ.к.)
+def get_available_codes(dataframe: pd.DataFrame, code_col):
+    if dataframe.empty or not code_col:
+        return []
+    codes = set()
+    for val in dataframe[code_col].astype(str):
+        found = re.findall(r"\b\d{2}\.\d{2}\.\d{2}\b", val)
+        if found:
+            codes.update(found)
+        else:
+            cleaned = val.strip()
+            if cleaned and cleaned != "—":
+                codes.add(cleaned)
+    return sorted(codes)
+
+available_codes = get_available_codes(df, col_map.get("code"))
+
+# Статистикани ҳисоблаш
 total_cnt = len(df)
 active_cnt = 0
 milliy_cnt = 0
@@ -332,15 +349,13 @@ xorijiy_cnt = 0
 other_cnt = 0
 
 if not df.empty:
-    # Ҳолати
     if col_map["status"]:
         st_series = df[col_map["status"]].astype(str).apply(normalize_text)
-        removed_mask = st_series.str.contains("chiqar|isklyuch|noakt|bekor|removed|inactive|yopil|тугатил", na=False)
+        removed_mask = st_series.str.contains("chiqar|isklyuch|noakt|bekor|removed|inactive|yopil|tugatil", na=False)
         active_cnt = int((~removed_mask).sum())
     else:
         active_cnt = total_cnt
 
-    # Тури / Ҳудуди
     if col_map["type"]:
         t_series = df[col_map["type"]].astype(str).apply(normalize_text)
         is_milliy = t_series.str.contains("milliy|ozbek|uzbek|uzb|mahalliy|национ|нац", na=False)
@@ -351,7 +366,7 @@ if not df.empty:
     else:
         other_cnt = total_cnt
 
-# 6. Чап ён панель (такрорий рақамлар олиб ташланган!)
+# 6. Чап ён панель (тоза, такрорий рақамларсиз)
 with st.sidebar:
     lang_code = st.selectbox(
         "🌐 Тил / Язык / Language",
@@ -360,7 +375,6 @@ with st.sidebar:
         index=0,
     )
     T = LANGS[lang_code]
-
     st.markdown(f"### {T['sidebar_title']}")
     st.info(T["sidebar_info"])
     st.divider()
@@ -379,16 +393,15 @@ st.markdown(
 )
 st.caption(T["date_label"].format(date=db_date))
 
-# 8. Аниқ ажратилган статистика карточкалари
+# 8. Статистика карточкалари
 c1, c2, c3, c4, c5 = st.columns(5)
-cards = [
+for col, num, lbl, color in [
     (c1, total_cnt, T["total_lbl"], "#0f172a"),
     (c2, active_cnt, T["active_lbl"], "#16a34a"),
     (c3, milliy_cnt, T["milliy_lbl"], "#1d4ed8"),
     (c4, xorijiy_cnt, T["xorijiy_lbl"], "#d97706"),
     (c5, other_cnt, T["other_lbl"], "#64748b"),
-]
-for col, num, lbl, color in cards:
+]:
     with col:
         st.markdown(
             f"""
@@ -402,7 +415,7 @@ for col, num, lbl, color in cards:
 
 st.markdown("")
 
-# 9. Катта бўлим танлаш (CSS орқали катталаштирилган)
+# 9. Катта бўлим танлаш
 selected_tab = st.radio(
     T["menu_title"],
     options=T["tabs"],
@@ -411,7 +424,7 @@ selected_tab = st.radio(
 
 st.divider()
 
-# Журнал карточкасини чиқариш ёрдамчи функцияси
+# Журнал карточкасини чиқариш
 def render_journal_card(row, T, col_map):
     name = str(row.get(col_map["name"], "—"))
     code = str(row.get(col_map["code"], "—")) if col_map["code"] else "—"
@@ -467,7 +480,7 @@ if selected_tab == T["tabs"][0]:
     else:
         q_norm = normalize_text(query)
         q_issn = normalize_issn(query)
-        is_issn_query = len(q_issn) >= 4 and q_issn.isdigit() or (len(q_issn) == 8)
+        is_issn_query = (len(q_issn) >= 4 and q_issn.isdigit()) or (len(q_issn) == 8)
 
         results = []
         for idx, row in df.iterrows():
@@ -481,7 +494,6 @@ if selected_tab == T["tabs"][0]:
                 s = fuzzy_match(q_norm, name_norm)
                 if s > score:
                     score = s
-            # Агар ISSN бўйича аниқ мослик бўлса ёки номи 0.65+ ўхшаш бўлса
             if (is_issn_query and score == 1.0) or (not is_issn_query and score >= 0.65):
                 results.append((score, row))
 
@@ -494,32 +506,60 @@ if selected_tab == T["tabs"][0]:
             for _, row in results[:20]:
                 render_journal_card(row, T, col_map)
 
-# 11. БЎЛИМ 2: Мавзу ва шифр бўйича танлаш
+# 11. БЎЛИМ 2: Мавзу ва шифр бўйича танлаш (мавжуд шифрлар рўйхати билан!)
 elif selected_tab == T["tabs"][1]:
     st.subheader(T["filter_title"])
     if df.empty:
         st.error(f"База файли ({DATA_FILE}) топилмади.")
     else:
-        fc1, fc2 = st.columns([2, 1])
+        fc1, fc2 = st.columns([1, 2])
         with fc1:
-            code_query = st.text_input(T["filter_code"], value="")
+            code_options = [T["all_codes"]] + available_codes
+            selected_code = st.selectbox(T["filter_code"], options=code_options, index=0)
         with fc2:
-            type_opts = [T["all_opt"]]
-            if col_map["type"]:
-                uniq_types = sorted([str(x).strip() for x in df[col_map["type"]].unique() if str(x).strip()])
-                type_opts.extend(uniq_types)
-            sel_type = st.selectbox(T["filter_type"], options=type_opts)
+            topic_query = st.text_input(
+                T["filter_topic"],
+                value="",
+                placeholder=T["filter_topic_ph"],
+            )
 
         filtered = df.copy()
-        if code_query.strip() and col_map["code"]:
-            cq = normalize_text(code_query)
-            filtered = filtered[filtered[col_map["code"]].astype(str).apply(normalize_text).str.contains(cq, na=False)]
-        if sel_type != T["all_opt"] and col_map["type"]:
-            filtered = filtered[filtered[col_map["type"]].astype(str).str.strip() == sel_type]
 
-        st.success(T["found_count"].format(n=len(filtered)))
-        for _, row in filtered.head(30).iterrows():
-            render_journal_card(row, T, col_map)
+        # 1) Шифр бўйича саралаш
+        if selected_code != T["all_codes"] and col_map["code"]:
+            cq = normalize_text(selected_code)
+            filtered = filtered[
+                filtered[col_map["code"]].astype(str).apply(normalize_text).str.contains(cq, na=False)
+            ]
+
+        # 2) Мақола номи ёки мавзу бўйича саралаш
+        if topic_query.strip():
+            tq_norm = normalize_text(topic_query)
+            t_words = [w for w in tq_norm.split() if len(w) >= 3]
+            matched_rows = []
+            for idx, row in filtered.iterrows():
+                row_text = normalize_text(
+                    f"{row.get(col_map['name'], '')} {row.get(col_map['code'], '')} {row.get(col_map['type'], '')}"
+                )
+                score = 0.0
+                if tq_norm in row_text:
+                    score = 1.0
+                elif t_words:
+                    hits = sum(1 for w in t_words if w in row_text or fuzzy_match(w, row_text) >= 0.75)
+                    if hits > 0:
+                        score = hits / len(t_words)
+                if score > 0:
+                    matched_rows.append((score, idx))
+
+            matched_rows.sort(key=lambda x: x[0], reverse=True)
+            filtered = filtered.loc[[idx for _, idx in matched_rows]] if matched_rows else filtered.iloc[0:0]
+
+        if filtered.empty:
+            st.warning(T["no_match"])
+        else:
+            st.success(T["found_count"].format(n=len(filtered)))
+            for _, row in filtered.head(30).iterrows():
+                render_journal_card(row, T, col_map)
 
 # 12. БЎЛИМ 3: AI Ассистент ва таҳлил
 elif selected_tab == T["tabs"][2]:
