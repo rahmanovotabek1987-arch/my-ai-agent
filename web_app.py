@@ -254,7 +254,44 @@ LANGS = {
     },
 }
 
-# 4. Кирилл <-> Лотин транслитерация ва имло хатоси билан қидириш
+# 4. Тиббиёт йўналишининг стандарт ОАК шифрлари (рўйхат ҳеч қачон бўш қолмайди)
+STANDARD_MED_CODES = [
+    "14.00.01 — Акушерлик ва гинекология",
+    "14.00.02 — Морфология",
+    "14.00.03 — Эндокринология",
+    "14.00.04 — Оториноларингология",
+    "14.00.05 — Ички касалликлар",
+    "14.00.06 — Кардиология",
+    "14.00.07 — Гигиена",
+    "14.00.09 — Педиатрия",
+    "14.00.10 — Юқумли касалликлар",
+    "14.00.11 — Дерматология ва венерология",
+    "14.00.13 — Неврология",
+    "14.00.14 — Онкология",
+    "14.00.15 — Патологик анатомия",
+    "14.00.16 — Нормал ва патологик физиология",
+    "14.00.17 — Фармакология ва клиник фармакология",
+    "14.00.18 — Психиатрия ва наркология",
+    "14.00.19 — Клиник радиология",
+    "14.00.21 — Стоматология",
+    "14.00.22 — Травматология ва ортопедия",
+    "14.00.24 — Суд тиббиёти",
+    "14.00.26 — Фтизиатрия",
+    "14.00.27 — Хирургия",
+    "14.00.29 — Гематология ва трансфузиология",
+    "14.00.30 — Эпидемиология",
+    "14.00.31 — Урология",
+    "14.00.33 — Жамоат саломатлиги. Соғлиқни сақлашда менежмент",
+    "14.00.35 — Болалар хирургияси",
+    "14.00.36 — Аллергология ва иммунология",
+    "14.00.37 — Анестезиология ва реаниматология",
+    "14.00.38 — Спорт тиббиёти",
+    "14.00.40 — Шошилинч тиббиёт",
+    "14.00.41 — Халқ табобати",
+    "14.00.43 — Профилактик тиббиёт",
+]
+
+# 5. Кирилл <-> Лотин транслитерация ва имло хатоси билан қидириш
 CYR_TO_LAT = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
     "ж": "j", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
@@ -292,7 +329,7 @@ def fuzzy_match(query_norm: str, target_norm: str) -> float:
     ]
     return sum(best_scores) / len(best_scores)
 
-# 5. Excel базани юклаш
+# 6. Excel базани юклаш
 DATA_FILE = "vak_tibbiyot.xlsx"
 
 def find_col(columns, keywords):
@@ -311,35 +348,47 @@ def load_database(path: str):
     updated_date = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
     df = pd.read_excel(path, engine="openpyxl").fillna("")
     cols = list(df.columns)
+
+    # Шифр устунини ҳам номига қараб, ҳам ичида 00.00.00 шакли борлигига қараб топамиз
+    code_col = find_col(cols, ["шифр", "ихтисослик", "код", "special", "code", "shifr", "ixtisos"])
+    if not code_col:
+        for col in cols:
+            sample = " ".join(df[col].astype(str).head(50))
+            if re.search(r"\d{2}\.\d{2}\.\d{2}", sample):
+                code_col = col
+                break
+
     col_map = {
         "name": find_col(cols, ["журнал", "номи", "название", "journal", "name"]) or cols[0],
-        "code": find_col(cols, ["шифр", "ихтисослик", "код", "special", "code"]),
-        "status": find_col(cols, ["ҳолат", "холат", "статус", "status"]),
-        "date": find_col(cols, ["сана", "дата", "кирган", "йил", "date", "year"]),
+        "code": code_col,
+        "status": find_col(cols, ["ҳолат", "холат", "статус", "status", "holat"]),
+        "date": find_col(cols, ["сана", "дата", "кирган", "йил", "date", "year", "sana"]),
         "issn": find_col(cols, ["issn"]),
-        "type": find_col(cols, ["тури", "ҳудуд", "худуд", "мамлакат", "давлат", "тип", "регион", "country", "type"]),
+        "type": find_col(cols, ["тури", "ҳудуд", "худуд", "мамлакат", "давлат", "тип", "регион", "country", "type", "tur"]),
         "link": find_col(cols, ["манба", "ҳавола", "хавола", "url", "link", "сайт", "ссылка"]),
     }
     return df, updated_date, col_map
 
 df, db_date, col_map = load_database(DATA_FILE)
 
-# Мавжуд шифрлар рўйхатини базадан автоматик йиғиш (масалан, 14.00.02, 14.00.09 ва ҳ.к.)
-def get_available_codes(dataframe: pd.DataFrame, code_col):
-    if dataframe.empty or not code_col:
-        return []
-    codes = set()
-    for val in dataframe[code_col].astype(str):
-        found = re.findall(r"\b\d{2}\.\d{2}\.\d{2}\b", val)
-        if found:
-            codes.update(found)
-        else:
-            cleaned = val.strip()
-            if cleaned and cleaned != "—":
-                codes.add(cleaned)
-    return sorted(codes)
+# Мавжуд шифрлар рўйхатини шакллантириш (Excel'дагилар + стандарт тиббиёт шифрлари)
+def get_available_codes(dataframe: pd.DataFrame):
+    codes_set = set()
+    if not dataframe.empty:
+        for col in dataframe.columns:
+            for val in dataframe[col].astype(str):
+                found = re.findall(r"\d{2}\.\d{2}\.\d{2}", val)
+                for f in found:
+                    codes_set.add(f)
 
-available_codes = get_available_codes(df, col_map.get("code"))
+    result = list(STANDARD_MED_CODES)
+    existing_nums = {c.split("—")[0].strip() for c in result}
+    for code in sorted(codes_set):
+        if code not in existing_nums:
+            result.append(code)
+    return result
+
+available_codes = get_available_codes(df)
 
 # Статистикани ҳисоблаш
 total_cnt = len(df)
@@ -366,7 +415,7 @@ if not df.empty:
     else:
         other_cnt = total_cnt
 
-# 6. Чап ён панель (тоза, такрорий рақамларсиз)
+# 7. Чап ён панель (тоза, такрорий рақамларсиз)
 with st.sidebar:
     lang_code = st.selectbox(
         "🌐 Тил / Язык / Language",
@@ -381,7 +430,7 @@ with st.sidebar:
     st.markdown(T["source_note"])
     st.caption("© 2026 | AI Илмий Ассистент  \nCreated by Raxmanov O.R.")
 
-# 7. Юқори баннер ва рўйхат санаси
+# 8. Юқори баннер ва рўйхат санаси
 st.markdown(
     f"""
 <div class="hero-box">
@@ -393,7 +442,7 @@ st.markdown(
 )
 st.caption(T["date_label"].format(date=db_date))
 
-# 8. Статистика карточкалари
+# 9. Статистика карточкалари
 c1, c2, c3, c4, c5 = st.columns(5)
 for col, num, lbl, color in [
     (c1, total_cnt, T["total_lbl"], "#0f172a"),
@@ -415,7 +464,7 @@ for col, num, lbl, color in [
 
 st.markdown("")
 
-# 9. Катта бўлим танлаш
+# 10. Катта бўлим танлаш
 selected_tab = st.radio(
     T["menu_title"],
     options=T["tabs"],
@@ -427,7 +476,13 @@ st.divider()
 # Журнал карточкасини чиқариш
 def render_journal_card(row, T, col_map):
     name = str(row.get(col_map["name"], "—"))
-    code = str(row.get(col_map["code"], "—")) if col_map["code"] else "—"
+    code = str(row.get(col_map["code"], "")).strip() if col_map["code"] else ""
+    if not code:
+        # Агар code устуни бўш бўлса, бутун қатордан шифрни излаб кўрамиз
+        all_txt = " ".join(str(v) for v in row.values)
+        found = re.findall(r"\d{2}\.\d{2}\.\d{2}", all_txt)
+        code = ", ".join(sorted(set(found))) if found else "—"
+
     raw_status = str(row.get(col_map["status"], "")) if col_map["status"] else ""
     date_val = str(row.get(col_map["date"], "—")) if col_map["date"] else "—"
     issn_val = str(row.get(col_map["issn"], "—")) if col_map["issn"] else "—"
@@ -464,7 +519,7 @@ def render_journal_card(row, T, col_map):
         unsafe_allow_html=True,
     )
 
-# 10. БЎЛИМ 1: Қидирув (Кирилл/Лотин + имло хатоси + ISSN)
+# 11. БЎЛИМ 1: Қидирув (Кирилл/Лотин + имло хатоси + ISSN)
 if selected_tab == T["tabs"][0]:
     st.subheader(T["search_title"])
     query = st.text_input(
@@ -506,7 +561,7 @@ if selected_tab == T["tabs"][0]:
             for _, row in results[:20]:
                 render_journal_card(row, T, col_map)
 
-# 11. БЎЛИМ 2: Мавзу ва шифр бўйича танлаш (мавжуд шифрлар рўйхати билан!)
+# 12. БЎЛИМ 2: Мавзу ва шифр бўйича танлаш
 elif selected_tab == T["tabs"][1]:
     st.subheader(T["filter_title"])
     if df.empty:
@@ -526,11 +581,26 @@ elif selected_tab == T["tabs"][1]:
         filtered = df.copy()
 
         # 1) Шифр бўйича саралаш
-        if selected_code != T["all_codes"] and col_map["code"]:
-            cq = normalize_text(selected_code)
-            filtered = filtered[
-                filtered[col_map["code"]].astype(str).apply(normalize_text).str.contains(cq, na=False)
-            ]
+        if selected_code != T["all_codes"]:
+            pure_code = selected_code.split("—")[0].strip()
+            code_hits = []
+            for idx, row in filtered.iterrows():
+                row_all_text = " ".join(str(v) for v in row.values)
+                if pure_code in row_all_text:
+                    code_hits.append(idx)
+            if code_hits:
+                filtered = filtered.loc[code_hits]
+            else:
+                spec_name = selected_code.split("—")[1].strip() if "—" in selected_code else ""
+                if spec_name:
+                    spec_norm = normalize_text(spec_name)
+                    s_words = [w for w in spec_norm.split() if len(w) >= 4]
+                    name_hits = [
+                        idx for idx, row in filtered.iterrows()
+                        if any(w in normalize_text(str(row.get(col_map["name"], ""))) for w in s_words)
+                    ]
+                    if name_hits:
+                        filtered = filtered.loc[name_hits]
 
         # 2) Мақола номи ёки мавзу бўйича саралаш
         if topic_query.strip():
@@ -561,7 +631,7 @@ elif selected_tab == T["tabs"][1]:
             for _, row in filtered.head(30).iterrows():
                 render_journal_card(row, T, col_map)
 
-# 12. БЎЛИМ 3: AI Ассистент ва таҳлил
+# 13. БЎЛИМ 3: AI Ассистент ва таҳлил
 elif selected_tab == T["tabs"][2]:
     st.subheader(T["ai_title"])
     user_prompt = st.text_area("ai_input", placeholder=T["ai_placeholder"], height=120, label_visibility="collapsed")
