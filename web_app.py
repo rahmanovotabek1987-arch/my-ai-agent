@@ -1,18 +1,108 @@
 import os
+import re
+from datetime import datetime
+from difflib import SequenceMatcher
+
 import openpyxl
+import pandas as pd
 import streamlit as st
-from my_agent import llm_with_tools, tools_map, clean_text
 from langchain_core.messages import HumanMessage, ToolMessage
+from my_agent import clean_text, llm_with_tools, tools_map
 
 # 1. Саҳифа созламалари
 st.set_page_config(
-    page_title="OAK (ВАК) Журнал Текширувчи",
+    page_title="ОАК (ВАК) Журнал Текширувчи",
     page_icon="🎓",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# --- 3 ТА ТИЛ ЛУҒАТИ (Биринчи тил — Ўзбекча) ---
+# 2. CSS — Бўлим номларини катталаштириш ва дизайнни яхшилаш
+st.markdown(
+    """
+<style>
+div[role="radiogroup"] label {
+    padding: 6px 10px !important;
+    border-radius: 8px;
+    transition: background 0.2s;
+}
+div[role="radiogroup"] label:hover {
+    background: rgba(30, 64, 175, 0.08);
+}
+div[role="radiogroup"] label p {
+    font-size: 18px !important;
+    font-weight: 600 !important;
+    line-height: 1.4 !important;
+}
+.hero-box {
+    background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 100%);
+    color: white;
+    padding: 24px 28px;
+    border-radius: 14px;
+    margin-bottom: 18px;
+}
+.hero-box h1 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    color: white;
+}
+.hero-box p {
+    margin: 0;
+    opacity: 0.92;
+    font-size: 15px;
+}
+.stat-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px;
+    text-align: center;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+}
+.stat-num {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+.stat-lbl {
+    font-size: 13px;
+    color: #475569;
+    font-weight: 500;
+}
+.journal-card {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 5px solid #1d4ed8;
+    border-radius: 10px;
+    padding: 14px 18px;
+    margin-bottom: 12px;
+}
+.journal-card-removed {
+    border-left-color: #dc2626;
+    background: #fef2f2;
+}
+.badge-active {
+    background: #dcfce7;
+    color: #166534;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.badge-removed {
+    background: #fee2e2;
+    color: #991b1b;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+}
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+# 3. 3 та тил луғати (Биринчи тил — Ўзбекча)
 LANGS = {
     "uz": {
         "name": "🇺🇿 Ўзбекча",
@@ -21,453 +111,436 @@ LANGS = {
             "Ушбу тизим илмий мақолаларни **Ўзбекистон ОАК (ВАК)** рўйхатига кирувчи "
             "журналларга жойлаштиришдан олдин текшириш ва AI орқали мос журнал танлаш учун яратилган."
         ),
-        "db_status": "📊 База ҳолати:",
+        "hero_title": "🎓 ОАК (ВАК) Журнал Текширувчи ва AI Ассистент",
+        "hero_sub": "Илмий журналларни текшириш, шифр бўйича танлаш ва мақола мослигини сунъий интеллект орқали таҳлил қилиш платформаси",
+        "date_label": "📅 Маълумотлар манбаси: oak.uz дан {date} санада олинган (янгиланишлар бўлиши мумкин — расмий сайтда қайта текширинг).",
+        "source_note": (
+            "📌 **Манба:** Журналлар рўйхати Ўзбекистон Республикаси ОАКнинг расмий сайтидан "
+            "([oak.uz](https://oak.uz/)) олинган. Ушбу илова ОАКнинг расмий ресурси ҳисобланмайди "
+            "ва мустақил ахборот воситаси сифатида хизмат қилади."
+        ),
         "total_lbl": "Жами журналлар",
         "active_lbl": "Фаол журналлар",
         "milliy_lbl": "Миллий журналлар",
-        "xorijiy_lbl": "Хорижий ва бошқалар",
-        "source_note": (
-            "📌 **Манба:** Журналлар рўйхати Ўзбекистон Республикаси ОАКнинг расмий сайтидан (oak.uz) олинган. "
-            "Ушбу илова ОАКнинг расмий ресурси ҳисобланмайди ва мустақил ахборот воситаси сифатида хизмат қилади."
-        ),
-        "hero_title": "🎓 OAK (ВАК) Журнал Текширувчи ва AI Ассистент",
-        "hero_sub": "Илмий журналларни текшириш, шифр бўйича танлаш ва мақола мослигини сунъий интеллект орқали таҳлил қилиш платформаси",
+        "xorijiy_lbl": "Хорижий журналлар",
+        "other_lbl": "Халқаро / Бошқа",
         "menu_title": "📌 Керакли бўлимни танланг:",
-        "menu_1": "🔍 1. Журнални ВАК рўйхатидан текшириш",
-        "menu_2": "🎯 2. Мавзу ва шифр бўйича танлаш",
-        "menu_3": "🤖 3. AI Ассистент ва таҳлил",
-        "t1_sub": "Журнал ВАК рўйхатига киритилганми?",
-        "t1_ph": "Масалан: Тиббиётда янги кун ёки Профилактическая медицина",
-        "t1_found": "✅ Топилди:",
-        "t1_journal_unit": "та журнал",
-        "t1_type": "Тури",
-        "t1_status": "Ҳолати",
-        "t1_table": "📊 Жадвал кўринишида кўриш",
-        "t1_not_found": "❌ бўйича базада ҳеч нарса топилмади.",
-        "t1_hint": "Юқоридаги қидирув катагига журнал номининг бир қисмини ёзинг — тизим уни дарҳол текшириб беради.",
-        "t2_sub": "Мавзу ва шифр бўйича мос журналларни топиш",
-        "t2_shifr_lbl": "Ихтисослик шифрини танланг:",
-        "t2_other": "Бошқа шифр (қўлда киритиш)",
-        "t2_other_lbl": "Шифрни ёзинг (масалан, 14.00.21):",
-        "t2_topic_lbl": "Мақола ёки илмий ишингизнинг мавзусини киритинг:",
-        "t2_topic_ph": "Масалан: Саноат ҳудуди болаларининг антропометрик кўрсаткичлари",
-        "t2_btn": "🚀 Мос журналларни тавсия қилиш",
-        "t2_warn": "Илтимос, мавзу ва шифрни тўлиқ киритинг!",
-        "t2_spin": "База ва AI орқали таҳлил қилиняпти...",
-        "t2_res_title": "### 💡 AI Тавсиялари:",
-        "t3_sub": "🤖 Менинг AI Агентим",
-        "t3_cap": "Исталган саволни беринг ёки мақола/журнал бўйича чуқурроқ маълумот сўранг (интернетдан қидира олади).",
-        "t3_ph": "Саволингизни ёзинг...",
-        "t3_spin": "Ўйлаяпман...",
+        "tabs": [
+            "🔍 1. Журнални ВАК рўйхатидан текшириш",
+            "🎯 2. Мавзу ва шифр бўйича танлаш",
+            "🤖 3. AI Ассистент ва таҳлил",
+        ],
+        "search_title": "Журнал ВАК рўйхатига киритилганми?",
+        "search_placeholder": "Номи (кирилл/лотин) ёки ISSN ёзинг... Масалан: Тиббиётда янги кун, Tibbiyot, 2181-712X",
+        "search_hint": "Юқоридаги қидирув катакчасига журнал номининг бир қисмини (кирилл ёки лотинда, кичик имло хатоси билан ҳам) ёки ISSN рақамини ёзинг.",
+        "not_found": "Бундай журнал топилмади. Бошқачароқ ёзиб кўринг ёки ISSN бўйича қидиринг.",
+        "found_count": "Топилган натижалар: {n} та",
+        "lbl_code": "Ихтисослик шифри",
+        "lbl_status": "Ҳолати",
+        "lbl_date": "Рўйхатга кирган санаси",
+        "lbl_issn": "ISSN",
+        "lbl_type": "Тури / Ҳудуди",
+        "lbl_link": "Расмий манба",
+        "status_active": "Фаол",
+        "status_removed": "Чиқарилган",
+        "filter_title": "Ихтисослик шифри ёки журнал тури бўйича саралаш",
+        "filter_code": "Шифрни танланг ёки киритинг (масалан, 14.00.02):",
+        "filter_type": "Ҳудуд / тури:",
+        "all_opt": "Барчаси",
+        "ai_title": "AI Ассистент ва мақола мослигини таҳлил қилиш",
+        "ai_placeholder": "Мақола мавзуси, шифри ёки саволингизни ёзинг...",
+        "ai_btn": "Таҳлил қилиш",
+        "ai_thinking": "AI таҳлил қилмоқда...",
     },
     "ru": {
         "name": "🇷🇺 Русский",
         "sidebar_title": "🎓 Платформа научных журналов",
         "sidebar_info": (
-            "Данная система создана для проверки научных журналов из перечня **ВАК (ОАК) Узбекистана** "
-            "перед публикацией и подбора подходящего журнала с помощью ИИ."
+            "Система предназначена для проверки научных журналов по перечню **ВАК (ОАК) Узбекистана** "
+            "и подбора подходящего издания с помощью ИИ."
         ),
-        "db_status": "📊 Состояние базы:",
-        "total_lbl": "Всего журналов",
-        "active_lbl": "Активные журналы",
-        "milliy_lbl": "Национальные журналы",
-        "xorijiy_lbl": "Зарубежные и другие",
+        "hero_title": "🎓 Проверка журналов ОАК (ВАК) и AI-ассистент",
+        "hero_sub": "Проверка журналов, подбор по шифру специальности и анализ соответствия статьи с помощью ИИ",
+        "date_label": "📅 Источник данных: получено с oak.uz ({date}). Перечень может обновляться — проверяйте на официальном сайте.",
         "source_note": (
-            "📌 **Источник:** Список журналов взят с официального сайта ВАК Республики Узбекистан (oak.uz). "
-            "Данное приложение не является официальным ресурсом ВАК и служит независимым информационным инструментом."
+            "📌 **Источник:** Перечень журналов взят с официального сайта ВАК РУз "
+            "([oak.uz](https://oak.uz/)). Приложение не является официальным ресурсом ВАК."
         ),
-        "hero_title": "🎓 Проверка журналов ВАК (ОАК) и AI-ассистент",
-        "hero_sub": "Платформа для проверки научных журналов, подбора по шифру специальности и анализа соответствия статей с помощью ИИ",
-        "menu_title": "📌 Выберите нужный раздел:",
-        "menu_1": "🔍 1. Проверка журнала в списке ВАК",
-        "menu_2": "🎯 2. Подбор по теме и шифру",
-        "menu_3": "🤖 3. AI-ассистент и анализ",
-        "t1_sub": "Входит ли журнал в перечень ВАК?",
-        "t1_ph": "Например: Тиббиётда янги кун или Профилактическая медицина",
-        "t1_found": "✅ Найдено:",
-        "t1_journal_unit": "журналов",
-        "t1_type": "Тип",
-        "t1_status": "Статус",
-        "t1_table": "📊 Показать в виде таблицы",
-        "t1_not_found": "❌ — в базе ничего не найдено.",
-        "t1_hint": "Введите часть названия журнала в поле поиска выше — система проверит его мгновенно.",
-        "t2_sub": "Поиск подходящих журналов по теме и шифру",
-        "t2_shifr_lbl": "Выберите шифр специальности:",
-        "t2_other": "Другой шифр (ввести вручную)",
-        "t2_other_lbl": "Введите шифр (например, 14.00.21):",
-        "t2_topic_lbl": "Введите тему статьи или научной работы:",
-        "t2_topic_ph": "Например: Антропометрические показатели детей промышленной зоны",
-        "t2_btn": "🚀 Рекомендовать журналы",
-        "t2_warn": "Пожалуйста, укажите тему и шифр!",
-        "t2_spin": "Анализ по базе и с помощью ИИ...",
-        "t2_res_title": "### 💡 Рекомендации ИИ:",
-        "t3_sub": "🤖 Мой AI-агент",
-        "t3_cap": "Задайте любой вопрос по статье или журналу (агент умеет искать информацию в интернете).",
-        "t3_ph": "Напишите ваш вопрос...",
-        "t3_spin": "Думаю...",
+        "total_lbl": "Всего журналов",
+        "active_lbl": "Активные",
+        "milliy_lbl": "Национальные",
+        "xorijiy_lbl": "Зарубежные",
+        "other_lbl": "Междунар. / Прочие",
+        "menu_title": "📌 Выберите раздел:",
+        "tabs": [
+            "🔍 1. Проверить журнал в перечне ВАК",
+            "🎯 2. Подбор по теме и шифру",
+            "🤖 3. AI-ассистент и анализ",
+        ],
+        "search_title": "Входит ли журнал в перечень ВАК?",
+        "search_placeholder": "Название (кириллица/латиница) или ISSN... Например: Профилактическая медицина, 2181-712X",
+        "search_hint": "Введите часть названия (на кириллице или латинице, допускаются опечатки) или номер ISSN.",
+        "not_found": "Журнал не найден. Попробуйте изменить запрос или искать по ISSN.",
+        "found_count": "Найдено результатов: {n}",
+        "lbl_code": "Шифр специальности",
+        "lbl_status": "Статус",
+        "lbl_date": "Дата включения",
+        "lbl_issn": "ISSN",
+        "lbl_type": "Тип / Регион",
+        "lbl_link": "Официальный источник",
+        "status_active": "Активен",
+        "status_removed": "Исключён",
+        "filter_title": "Фильтр по шифру специальности и типу журнала",
+        "filter_code": "Введите шифр (например, 14.00.02):",
+        "filter_type": "Регион / тип:",
+        "all_opt": "Все",
+        "ai_title": "AI-ассистент и анализ соответствия статьи",
+        "ai_placeholder": "Введите тему статьи, шифр или ваш вопрос...",
+        "ai_btn": "Анализировать",
+        "ai_thinking": "ИИ анализирует...",
     },
     "en": {
         "name": "🇬🇧 English",
-        "sidebar_title": "🎓 Scientific Journals Platform",
+        "sidebar_title": "🎓 Academic Journals Platform",
         "sidebar_info": (
-            "This system helps verify journals indexed by **Uzbekistan VAK (OAK)** before submission "
-            "and recommend matching journals using AI."
+            "Verify scientific journals against the **Uzbekistan OAK (VAK)** list "
+            "and find the right journal using AI."
         ),
-        "db_status": "📊 Database status:",
-        "total_lbl": "Total journals",
-        "active_lbl": "Active journals",
-        "milliy_lbl": "National journals",
-        "xorijiy_lbl": "International & others",
+        "hero_title": "🎓 OAK (VAK) Journal Checker & AI Assistant",
+        "hero_sub": "Check journal eligibility, filter by specialty code, and analyze article fit with AI",
+        "date_label": "📅 Data source: retrieved from oak.uz on {date}. The list may change — always double-check on the official site.",
         "source_note": (
-            "📌 **Source:** The journal list is sourced from the official website of OAK of Uzbekistan (oak.uz). "
-            "This app is an independent informational tool and not an official OAK resource."
+            "📌 **Source:** Journal list obtained from the official OAK site "
+            "([oak.uz](https://oak.uz/)). This app is an independent informational tool."
         ),
-        "hero_title": "🎓 VAK (OAK) Journal Checker & AI Assistant",
-        "hero_sub": "Platform for verifying scientific journals, filtering by specialty code, and AI-powered manuscript matching",
-        "menu_title": "📌 Select a section:",
-        "menu_1": "🔍 1. Check journal in VAK list",
-        "menu_2": "🎯 2. Filter by topic & specialty code",
-        "menu_3": "🤖 3. AI Assistant & Analysis",
-        "t1_sub": "Is the journal indexed by VAK?",
-        "t1_ph": "Example: Tibbiyotda yangi kun or Profilakticheskaya meditsina",
-        "t1_found": "✅ Found:",
-        "t1_journal_unit": "journals",
-        "t1_type": "Type",
-        "t1_status": "Status",
-        "t1_table": "📊 View as table",
-        "t1_not_found": "❌ — no results found in the database.",
-        "t1_hint": "Enter part of the journal title in the search box above for instant verification.",
-        "t2_sub": "Find matching journals by topic and specialty code",
-        "t2_shifr_lbl": "Select specialty code:",
-        "t2_other": "Other code (enter manually)",
-        "t2_other_lbl": "Enter code (e.g., 14.00.21):",
-        "t2_topic_lbl": "Enter the topic of your article or research work:",
-        "t2_topic_ph": "Example: Anthropometric indicators of children in industrial zones",
-        "t2_btn": "🚀 Recommend Journals",
-        "t2_warn": "Please enter both topic and specialty code!",
-        "t2_spin": "Analyzing database with AI...",
-        "t2_res_title": "### 💡 AI Recommendations:",
-        "t3_sub": "🤖 My AI Agent",
-        "t3_cap": "Ask any question about manuscripts or journals (web search enabled).",
-        "t3_ph": "Type your question...",
-        "t3_spin": "Thinking...",
-    }
+        "total_lbl": "Total journals",
+        "active_lbl": "Active",
+        "milliy_lbl": "National",
+        "xorijiy_lbl": "Foreign",
+        "other_lbl": "Intl / Other",
+        "menu_title": "📌 Choose a section:",
+        "tabs": [
+            "🔍 1. Check journal in VAK list",
+            "🎯 2. Filter by topic & code",
+            "🤖 3. AI Assistant & analysis",
+        ],
+        "search_title": "Is this journal in the VAK list?",
+        "search_placeholder": "Name (Cyrillic/Latin) or ISSN... e.g., Tibbiyot, 2181-712X",
+        "search_hint": "Enter part of the journal name (Cyrillic or Latin, typo-tolerant) or its ISSN.",
+        "not_found": "No matching journal found. Try a different spelling or search by ISSN.",
+        "found_count": "Results found: {n}",
+        "lbl_code": "Specialty code",
+        "lbl_status": "Status",
+        "lbl_date": "Date included",
+        "lbl_issn": "ISSN",
+        "lbl_type": "Type / Region",
+        "lbl_link": "Official source",
+        "status_active": "Active",
+        "status_removed": "Removed",
+        "filter_title": "Filter by specialty code and journal type",
+        "filter_code": "Enter specialty code (e.g., 14.00.02):",
+        "filter_type": "Region / type:",
+        "all_opt": "All",
+        "ai_title": "AI Assistant & article fit analysis",
+        "ai_placeholder": "Enter your article topic, code, or question...",
+        "ai_btn": "Analyze",
+        "ai_thinking": "AI is analyzing...",
+    },
 }
 
-# 2. Замонавий дизайн (Custom CSS + ВЕРТИКАЛ ЧИРОЙЛИ МЕНЮ)
-st.markdown("""
-<style>
-    .main {
-        background-color: #f8fafc;
-    }
-    .hero-banner {
-        background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #0284c7 100%);
-        padding: 2rem 2.5rem;
-        border-radius: 16px;
-        color: white;
-        margin-bottom: 1.5rem;
-        box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.2);
-    }
-    .hero-banner h1 {
-        color: white !important;
-        margin: 0;
-        font-size: 2rem;
-        font-weight: 700;
-    }
-    .hero-banner p {
-        color: #e0f2fe;
-        margin-top: 0.5rem;
-        margin-bottom: 0;
-        font-size: 1.05rem;
-    }
-    .stat-card {
-        background: white;
-        padding: 1.2rem;
-        border-radius: 12px;
-        border: 1px solid #e2e8f0;
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-        text-align: center;
-    }
-    .stat-number {
-        font-size: 1.8rem;
-        font-weight: 700;
-        color: #0284c7;
-    }
-    .stat-label {
-        font-size: 0.9rem;
-        color: #64748b;
-        margin-top: 4px;
-    }
-    .journal-card {
-        background: white;
-        padding: 1.2rem 1.5rem;
-        border-radius: 12px;
-        border-left: 5px solid #10b981;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-        margin-bottom: 0.8rem;
-    }
-    .journal-title {
-        font-size: 1.15rem;
-        font-weight: 600;
-        color: #0f172a;
-        margin-bottom: 0.4rem;
-    }
-    .badge {
-        display: inline-block;
-        padding: 0.25rem 0.7rem;
-        border-radius: 999px;
-        font-size: 0.8rem;
-        font-weight: 600;
-        margin-right: 0.5rem;
-    }
-    .badge-active {
-        background-color: #dcfce7;
-        color: #166534;
-    }
-    .badge-type {
-        background-color: #e0f2fe;
-        color: #075985;
-    }
-    /* Вертикал менюни чиройли карточка тугмаларга айлантириш */
-    div[role="radiogroup"] {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        margin-top: 8px;
-        margin-bottom: 12px;
-    }
-    div[role="radiogroup"] > label {
-        background: #ffffff;
-        border: 1.5px solid #cbd5e1;
-        border-radius: 12px;
-        padding: 14px 20px !important;
-        width: 100%;
-        cursor: pointer;
-        box-shadow: 0 2px 5px rgba(15, 23, 42, 0.04);
-        transition: all 0.2s ease;
-    }
-    div[role="radiogroup"] > label:hover {
-        border-color: #0284c7;
-        background: #f0f9ff;
-        transform: translateX(4px);
-    }
-    div[role="radiogroup"] > label:has(input:checked) {
-        background: #e0f2fe !important;
-        border: 2px solid #0284c7 !important;
-        box-shadow: 0 4px 12px rgba(2, 132, 199, 0.16);
-    }
-    div[role="radiogroup"] > label p {
-        font-size: 1.05rem !important;
-        font-weight: 600 !important;
-        color: #0f172a !important;
-    }
-</style>
-""", unsafe_allow_html=True)
+# 4. Кирилл <-> Лотин транслитерация ва имло хатоси билан қидириш функциялари
+CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "j", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "x", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sh",
+    "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h",
+}
 
-# --- БАЗАНИ ЮКЛАШ ФУНКЦИЯСИ ---
+def normalize_text(text: str) -> str:
+    if not text:
+        return ""
+    s = str(text).lower().strip()
+    out = []
+    for ch in s:
+        out.append(CYR_TO_LAT.get(ch, ch))
+    s = "".join(out)
+    # Ўзбек лотин апострофлари ва ортиқча белгиларни тозалаш
+    s = re.sub(r"[ʻ’‘`']", "", s)
+    s = re.sub(r"\s+", " ", s)
+    return s
+
+def normalize_issn(text: str) -> str:
+    return re.sub(r"[^0-9xX]", "", str(text or "")).lower()
+
+def fuzzy_match(query_norm: str, target_norm: str) -> float:
+    if not query_norm or not target_norm:
+        return 0.0
+    if query_norm in target_norm:
+        return 1.0
+    # Сўзма-сўз ўхшашлик
+    q_words = query_norm.split()
+    t_words = target_norm.split()
+    if not q_words or not t_words:
+        return 0.0
+    best_scores = []
+    for qw in q_words:
+        best = max((SequenceMatcher(None, qw, tw).ratio() for tw in t_words), default=0.0)
+        best_scores.append(best)
+    return sum(best_scores) / len(best_scores)
+
+# 5. Excel базани юклаш (устун номларини мослашувчан аниқлаш билан)
+DATA_FILE = "vak_tibbiyot.xlsx"
+
+def find_col(columns, keywords):
+    for col in columns:
+        col_low = normalize_text(str(col))
+        for kw in keywords:
+            if normalize_text(kw) in col_low:
+                return col
+    return None
+
 @st.cache_data
-def load_vak_data(file_path="vak_tibbiyot.xlsx"):
-    if not os.path.exists(file_path):
-        return []
-    wb = openpyxl.load_workbook(file_path, data_only=True)
-    ws = wb.active
-    data = []
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        nomi = str(row[0] or "").strip()
-        turi = str(row[1] or "").strip()
-        holati = str(row[2] or "").strip()
-        if nomi:
-            data.append({"Nomi": nomi, "Turi": turi, "Holati": holati})
-    return data
+def load_database(path: str):
+    if not os.path.exists(path):
+        return pd.DataFrame(), "номаълум", {}
+    mtime = os.path.getmtime(path)
+    updated_date = datetime.fromtimestamp(mtime).strftime("%d.%m.%Y")
+    df = pd.read_excel(path, engine="openpyxl")
+    df = df.fillna("")
 
-vak_data = load_vak_data()
+    cols = list(df.columns)
+    col_map = {
+        "name": find_col(cols, ["журнал", "номи", "название", "journal", "name"]) or cols[0],
+        "code": find_col(cols, ["шифр", "ихтисослик", "код", "special", "code"]),
+        "status": find_col(cols, ["ҳолат", "холат", "статус", "status"]),
+        "date": find_col(cols, ["сана", "дата", "кирган", "йил", "date", "year"]),
+        "issn": find_col(cols, ["issn"]),
+        "type": find_col(cols, ["тури", "ҳудуд", "худуд", "мамлакат", "давлат", "тип", "регион", "country", "type"]),
+        "link": find_col(cols, ["манба", "ҳавола", "хавола", "url", "link", "сайт", "ссылка"]),
+    }
+    return df, updated_date, col_map
 
-# Статистикани ҳисоблаш
-total_count = len(vak_data)
-active_count = sum(1 for x in vak_data if "faol" in x["Holati"].lower() or "фаол" in x["Holati"].lower())
-milliy_count = sum(1 for x in vak_data if "milliy" in x["Turi"].lower() or "миллий" in x["Turi"].lower())
-xorijiy_count = total_count - milliy_count
+df, db_date, col_map = load_database(DATA_FILE)
 
-SHIFRLAR_BASE = [
-    "14.00.01 - Акушерлик ва гинекология",
-    "14.00.02 - Морфология",
-    "14.00.03 - Эндокринология",
-    "14.00.05 - Ички касалликлар",
-    "14.00.09 - Педиатрия",
-    "14.00.13 - Неврология",
-    "14.00.18 - Психиатрия ва наркология",
-    "14.00.19 - Клиник радиология (УТТ ва б.)",
-    "14.00.27 - Хирургия",
-    "14.00.33 - Жамият саломатлиги. Соғлиқни сақлашда менежмент",
-    "14.00.35 - Болалар хирургияси",
-]
+# Статистикани ҳисоблаш ("Хорижий" ва "Бошқалар" ни ажратиш билан)
+total_cnt = len(df)
+active_cnt = 0
+milliy_cnt = 0
+xorijiy_cnt = 0
+other_cnt = 0
 
-# --- ЁН ПАНЕЛЬ (SIDEBAR) + ТИЛ ТАНЛАШ ---
+if not df.empty:
+    # Ҳолати
+    if col_map["status"]:
+        st_series = df[col_map["status"]].astype(str).apply(normalize_text)
+        removed_mask = st_series.str.contains("chiqar|isklyuch|noakt|bekor|removed|inactive|yopil|тугатил", na=False)
+        active_cnt = int((~removed_mask).sum())
+    else:
+        active_cnt = total_cnt
+
+    # Тури / Ҳудуди
+    if col_map["type"]:
+        t_series = df[col_map["type"]].astype(str).apply(normalize_text)
+        is_milliy = t_series.str.contains("milliy|ozbek|uzbek|uzb|mahalliy|национ|нац", na=False)
+        is_xorijiy = t_series.str.contains("xorij|zarub|foreign|sng|ross|mdh|turk|germ|aqsh|usa|eu|uk", na=False)
+        milliy_cnt = int(is_milliy.sum())
+        xorijiy_cnt = int((is_xorijiy & ~is_milliy).sum())
+        other_cnt = int(total_cnt - milliy_cnt - xorijiy_cnt)
+    else:
+        other_cnt = total_cnt
+
+# 6. Чап ён панель (такрорий рақамлар олиб ташланган!)
 with st.sidebar:
     lang_code = st.selectbox(
         "🌐 Тил / Язык / Language",
-        options=["uz", "ru", "en"],
-        index=0,  # Биринчи тил автоматик ўзбек тили
-        format_func=lambda x: LANGS[x]["name"]
+        options=list(LANGS.keys()),
+        format_func=lambda k: LANGS[k]["name"],
+        index=0,
     )
-    t = LANGS[lang_code]
+    T = LANGS[lang_code]
 
-    st.markdown("---")
-    st.markdown(f"### {t['sidebar_title']}")
-    st.info(t["sidebar_info"])
-    st.markdown("---")
-    st.markdown(f"#### {t['db_status']}")
-    st.write(f"• {t['total_lbl']}: **{total_count}**")
-    st.write(f"• {t['active_lbl']}: **{active_count}**")
-    st.write(f"• {t['milliy_lbl']}: **{milliy_count}**")
-    st.write(f"• {t['xorijiy_lbl']}: **{xorijiy_count}**")
-    st.markdown("---")
-    st.caption(t["source_note"])
-    st.caption("© 2026 | AI Илмий Ассистент")
-    st.caption("Created by **Raxmanov O.R.**")
+    st.markdown(f"### {T['sidebar_title']}")
+    st.info(T["sidebar_info"])
+    st.divider()
+    st.markdown(T["source_note"])
+    st.caption("© 2026 | AI Илмий Ассистент  \nCreated by Raxmanov O.R.")
 
-# --- ЮҚОРИ БАННЕР ---
-st.markdown(f"""
-<div class="hero-banner">
-    <h1>{t['hero_title']}</h1>
-    <p>{t['hero_sub']}</p>
+# 7. Юқори баннер ва рўйхат санаси
+st.markdown(
+    f"""
+<div class="hero-box">
+    <h1>{T['hero_title']}</h1>
+    <p>{T['hero_sub']}</p>
 </div>
-""", unsafe_allow_html=True)
-
-# --- СТАТИСТИКА КАРТОЧКАЛАРИ ---
-c1, c2, c3, c4 = st.columns(4)
-with c1:
-    st.markdown(f'<div class="stat-card"><div class="stat-number">{total_count}</div><div class="stat-label">{t["total_lbl"]}</div></div>', unsafe_allow_html=True)
-with c2:
-    st.markdown(f'<div class="stat-card"><div class="stat-number" style="color:#10b981;">{active_count}</div><div class="stat-label">{t["active_lbl"]}</div></div>', unsafe_allow_html=True)
-with c3:
-    st.markdown(f'<div class="stat-card"><div class="stat-number" style="color:#6366f1;">{milliy_count}</div><div class="stat-label">{t["milliy_lbl"]}</div></div>', unsafe_allow_html=True)
-with c4:
-    st.markdown(f'<div class="stat-card"><div class="stat-number" style="color:#f59e0b;">{xorijiy_count}</div><div class="stat-label">{t["xorijiy_lbl"]}</div></div>', unsafe_allow_html=True)
-
-st.write("")
-
-# --- 3 ТА БЎЛИМ: ВЕРТИКАЛ ВА КЎЗГА ТАШЛАНАДИГАН МЕНЮ ---
-st.markdown(f"### {t['menu_title']}")
-menu_options = [t["menu_1"], t["menu_2"], t["menu_3"]]
-
-selected_section = st.radio(
-    "menu_selector",
-    options=menu_options,
-    index=0,
-    label_visibility="collapsed"
+""",
+    unsafe_allow_html=True,
 )
+st.caption(T["date_label"].format(date=db_date))
 
-st.markdown("---")
-
-# ==========================================
-# 1-БЎЛИМ: ЖУРНАЛНИ ВАК БАЗАСИДАН ТЕКШИРИШ
-# ==========================================
-if selected_section == menu_options[0]:
-    st.subheader(t["t1_sub"])
-    search_query = st.text_input(
-        "search",
-        placeholder=t["t1_ph"],
-        label_visibility="collapsed"
-    )
-
-    if search_query:
-        q = search_query.strip().lower()
-        results = [row for row in vak_data if q in row["Nomi"].lower()]
-
-        if results:
-            st.success(f"{t['t1_found']} **{len(results)}** {t['t1_journal_unit']}")
-            for r in results:
-                st.markdown(f"""
-                <div class="journal-card">
-                    <div class="journal-title">📘 {r['Nomi']}</div>
-                    <span class="badge badge-type">{t['t1_type']}: {r['Turi']}</span>
-                    <span class="badge badge-active">{t['t1_status']}: {r['Holati']}</span>
-                </div>
-                """, unsafe_allow_html=True)
-
-            with st.expander(t["t1_table"]):
-                st.dataframe(results, use_container_width=True)
-        else:
-            st.error(f"«{search_query}» {t['t1_not_found']}")
-    else:
-        st.info(t["t1_hint"])
-
-# ==========================================
-# 2-БЎЛИМ: МАВЗУ ВА ШИФР БЎЙИЧА ТАВСИЯ
-# ==========================================
-elif selected_section == menu_options[1]:
-    st.subheader(t["t2_sub"])
-
-    shifr_list = SHIFRLAR_BASE + [t["t2_other"]]
-    col1, col2 = st.columns(2)
-    with col1:
-        selected_shifr = st.selectbox(t["t2_shifr_lbl"], shifr_list)
-        if selected_shifr == t["t2_other"]:
-            final_shifr = st.text_input(t["t2_other_lbl"])
-        else:
-            final_shifr = selected_shifr
-
-    with col2:
-        mavzu = st.text_input(
-            t["t2_topic_lbl"],
-            placeholder=t["t2_topic_ph"]
+# 8. Аниқ ажратилган статистика карточкалари
+c1, c2, c3, c4, c5 = st.columns(5)
+cards = [
+    (c1, total_cnt, T["total_lbl"], "#0f172a"),
+    (c2, active_cnt, T["active_lbl"], "#16a34a"),
+    (c3, milliy_cnt, T["milliy_lbl"], "#1d4ed8"),
+    (c4, xorijiy_cnt, T["xorijiy_lbl"], "#d97706"),
+    (c5, other_cnt, T["other_lbl"], "#64748b"),
+]
+for col, num, lbl, color in cards:
+    with col:
+        st.markdown(
+            f"""
+            <div class="stat-card">
+                <div class="stat-num" style="color:{color};">{num}</div>
+                <div class="stat-lbl">{lbl}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
-    if st.button(t["t2_btn"], type="primary", use_container_width=True):
-        if not mavzu or not final_shifr:
-            st.warning(t["t2_warn"])
+st.markdown("")
+
+# 9. Катта бўлим танлаш (CSS орқали катталаштирилган)
+selected_tab = st.radio(
+    T["menu_title"],
+    options=T["tabs"],
+    horizontal=False,
+)
+
+st.divider()
+
+# Журнал карточкасини чиқариш ёрдамчи функцияси
+def render_journal_card(row, T, col_map):
+    name = str(row.get(col_map["name"], "—"))
+    code = str(row.get(col_map["code"], "—")) if col_map["code"] else "—"
+    raw_status = str(row.get(col_map["status"], "")) if col_map["status"] else ""
+    date_val = str(row.get(col_map["date"], "—")) if col_map["date"] else "—"
+    issn_val = str(row.get(col_map["issn"], "—")) if col_map["issn"] else "—"
+    type_val = str(row.get(col_map["type"], "—")) if col_map["type"] else "—"
+    link_val = str(row.get(col_map["link"], "")).strip() if col_map["link"] else ""
+    if not link_val.startswith("http"):
+        link_val = "https://oak.uz/"
+
+    st_norm = normalize_text(raw_status)
+    is_removed = any(k in st_norm for k in ["chiqar", "isklyuch", "noakt", "bekor", "removed", "inactive", "yopil"])
+    card_cls = "journal-card journal-card-removed" if is_removed else "journal-card"
+    badge = (
+        f'<span class="badge-removed">🔴 {T["status_removed"]}</span>'
+        if is_removed
+        else f'<span class="badge-active">🟢 {T["status_active"]}</span>'
+    )
+
+    st.markdown(
+        f"""
+        <div class="{card_cls}">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <h4 style="margin:0; font-size:18px; color:#0f172a;">{name}</h4>
+                {badge}
+            </div>
+            <div style="margin-top:8px; font-size:14px; color:#334155; line-height:1.7;">
+                <b>{T['lbl_code']}:</b> {code or '—'} &nbsp;|&nbsp;
+                <b>{T['lbl_issn']}:</b> {issn_val or '—'} &nbsp;|&nbsp;
+                <b>{T['lbl_date']}:</b> {date_val or '—'} &nbsp;|&nbsp;
+                <b>{T['lbl_type']}:</b> {type_val or '—'} <br/>
+                <b>{T['lbl_link']}:</b> <a href="{link_val}" target="_blank">{link_val}</a>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+# 10. БЎЛИМ 1: Қидирув (Кирилл/Лотин + имло хатоси + ISSN)
+if selected_tab == T["tabs"][0]:
+    st.subheader(T["search_title"])
+    query = st.text_input(
+        "search_input",
+        placeholder=T["search_placeholder"],
+        label_visibility="collapsed",
+    )
+
+    if not query.strip():
+        st.info(T["search_hint"])
+    elif df.empty:
+        st.error(f"База файли ({DATA_FILE}) топилмади.")
+    else:
+        q_norm = normalize_text(query)
+        q_issn = normalize_issn(query)
+        is_issn_query = len(q_issn) >= 4 and q_issn.isdigit() or (len(q_issn) == 8)
+
+        results = []
+        for idx, row in df.iterrows():
+            score = 0.0
+            if col_map["issn"] and q_issn:
+                row_issn = normalize_issn(row.get(col_map["issn"], ""))
+                if q_issn and row_issn and q_issn in row_issn:
+                    score = 1.0
+            if score < 1.0:
+                name_norm = normalize_text(row.get(col_map["name"], ""))
+                s = fuzzy_match(q_norm, name_norm)
+                if s > score:
+                    score = s
+            # Агар ISSN бўйича аниқ мослик бўлса ёки номи 0.65+ ўхшаш бўлса
+            if (is_issn_query and score == 1.0) or (not is_issn_query and score >= 0.65):
+                results.append((score, row))
+
+        results.sort(key=lambda x: x[0], reverse=True)
+
+        if not results:
+            st.warning(T["not_found"])
         else:
-            with st.spinner(t["t2_spin"]):
-                jurnallar_matni = "\n".join([f"- {j['Nomi']} ({j['Turi']}, {j['Holati']})" for j in vak_data[:100]])
-                prompt = (
-                    f"Менда қуйидаги мақола ёки илмий иш мавзуси бор:\n"
-                    f"Мавзу: {mavzu}\n"
-                    f"Шифр: {final_shifr}\n\n"
-                    f"Қуйидаги Ўзбекистон ОАК (ВАК) тиббиёт журналлари базасидан ушбу мавзу ва шифрга энг мос келадиганларини танлаб бер. "
-                    f"Ҳар бири нега мос келишини қисқача изоҳлаб бер:\n{jurnallar_matni}"
-                )
-                xabarlar = [HumanMessage(content=prompt)]
-                javob = llm_with_tools.invoke(xabarlar)
-                st.markdown(t["t2_res_title"])
-                st.markdown(clean_text(javob.content))
+            st.success(T["found_count"].format(n=len(results)))
+            for _, row in results[:20]:
+                render_journal_card(row, T, col_map)
 
-# ==========================================
-# 3-БЎЛИМ: AI АССИСТЕНТ (Чат-бот)
-# ==========================================
-elif selected_section == menu_options[2]:
-    st.subheader(t["t3_sub"])
-    st.caption(t["t3_cap"])
+# 11. БЎЛИМ 2: Мавзу ва шифр бўйича танлаш
+elif selected_tab == T["tabs"][1]:
+    st.subheader(T["filter_title"])
+    if df.empty:
+        st.error(f"База файли ({DATA_FILE}) топилмади.")
+    else:
+        fc1, fc2 = st.columns([2, 1])
+        with fc1:
+            code_query = st.text_input(T["filter_code"], value="")
+        with fc2:
+            type_opts = [T["all_opt"]]
+            if col_map["type"]:
+                uniq_types = sorted([str(x).strip() for x in df[col_map["type"]].unique() if str(x).strip()])
+                type_opts.extend(uniq_types)
+            sel_type = st.selectbox(T["filter_type"], options=type_opts)
 
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
+        filtered = df.copy()
+        if code_query.strip() and col_map["code"]:
+            cq = normalize_text(code_query)
+            filtered = filtered[filtered[col_map["code"]].astype(str).apply(normalize_text).str.contains(cq, na=False)]
+        if sel_type != T["all_opt"] and col_map["type"]:
+            filtered = filtered[filtered[col_map["type"]].astype(str).str.strip() == sel_type]
 
-    for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+        st.success(T["found_count"].format(n=len(filtered)))
+        for _, row in filtered.head(30).iterrows():
+            render_journal_card(row, T, col_map)
 
-    if savol := st.chat_input(t["t3_ph"]):
-        st.session_state.messages.append({"role": "user", "content": savol})
-        with st.chat_message("user"):
-            st.markdown(savol)
-
-        with st.chat_message("assistant"):
-            with st.spinner(t["t3_spin"]):
-                xabarlar = [HumanMessage(content=savol)]
-                javob = llm_with_tools.invoke(xabarlar)
-                xabarlar.append(javob)
-
-                if javob.tool_calls:
-                    for call in javob.tool_calls:
-                        nomi = call["name"]
-                        qiymatlar = call["args"]
-                        natija = tools_map[nomi].invoke(qiymatlar)
-                        xabarlar.append(ToolMessage(content=str(natija), tool_call_id=call["id"]))
-
-                    yakuniy = llm_with_tools.invoke(xabarlar)
-                    matn = clean_text(yakuniy.content)
-                else:
-                    matn = clean_text(javob.content)
-
-                st.markdown(matn)
-                st.session_state.messages.append({"role": "assistant", "content": matn})
+# 12. БЎЛИМ 3: AI Ассистент ва таҳлил
+elif selected_tab == T["tabs"][2]:
+    st.subheader(T["ai_title"])
+    user_prompt = st.text_area("ai_input", placeholder=T["ai_placeholder"], height=120, label_visibility="collapsed")
+    if st.button(T["ai_btn"], type="primary"):
+        if user_prompt.strip():
+            with st.spinner(T["ai_thinking"]):
+                try:
+                    messages = [HumanMessage(content=user_prompt)]
+                    response = llm_with_tools.invoke(messages)
+                    if getattr(response, "tool_calls", None):
+                        messages.append(response)
+                        for tc in response.tool_calls:
+                            tool_fn = tools_map.get(tc["name"])
+                            if tool_fn:
+                                tool_res = tool_fn.invoke(tc["args"])
+                                messages.append(ToolMessage(content=str(tool_res), tool_call_id=tc["id"]))
+                        final_resp = llm_with_tools.invoke(messages)
+                        st.markdown(clean_text(final_resp.content))
+                    else:
+                        st.markdown(clean_text(response.content))
+                except Exception as e:
+                    st.error(f"Хатолик юз берди: {e}")
