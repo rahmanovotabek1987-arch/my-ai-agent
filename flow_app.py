@@ -8,7 +8,7 @@ import edge_tts
 st.set_page_config(page_title="Flow Видео Монтажёр", page_icon="🎬", layout="centered")
 
 st.title("🎬 Google Flow Видео Монтажёр")
-st.write("Қисқа видео клипларни бирлаштириш, сценарий асосида автоматик овоз (TTS) ва субтитр қўшиш учун 100% бепул веб-илова.")
+st.write("Қисқа видео клипларни бирлаштириш, сценарий асосида автоматик овоз (TTS), фон мусиқаси ва субтитр қўшиш учун 100% бепул веб-илова.")
 
 # 1. Овоз созламалари
 VOICES = {
@@ -33,10 +33,16 @@ script_text = st.text_area(
     placeholder="Масалан: Ирода кучсиз эмас, одат кучли. Ҳар куни кичик қадам ташланг..."
 )
 
+bg_music_file = st.file_uploader(
+    "3. Фон мусиқасини юкланг (ихтиёрий, MP3/WAV/M4A):",
+    type=["mp3", "wav", "m4a"]
+)
+
 col1, col2 = st.columns(2)
 with col1:
     selected_voice_name = st.selectbox("Овоз тури:", list(VOICES.keys()))
     voice_rate = st.slider("Овоз тезлиги (%):", min_value=-30, max_value=30, value=0, step=5)
+    music_volume = st.slider("Фон мусиқа овози (%):", min_value=5, max_value=100, value=15, step=5)
 with col2:
     output_format = st.selectbox("Видео формати:", ["Оригинал", "1080x1920 (Reels/Shorts)", "1920x1080 (YouTube)"])
     font_size = st.number_input("Субтитр шрифт ўлчами:", min_value=14, max_value=42, value=22)
@@ -81,20 +87,44 @@ if st.button("🚀 Тайёр видеони йиғиш", type="primary"):
                         "ffmpeg", "-y", "-f", "concat", "-safe", "0",
                         "-i", list_path,
                         "-c:v", "libx264", "-preset", "fast", "-crf", "23",
-                        "-an",  # Клипларнинг оригинал овозини олиб ташлаймиз
+                        "-an",
                         merged_path
                     ]
                     subprocess.run(cmd_concat, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
                     # 2-қадам: Сценарийдан овоз (MP3) ва субтитр (SRT) яратиш
-                    audio_path = os.path.join(tmpdir, "voiceover.mp3")
+                    voice_path = os.path.join(tmpdir, "voiceover.mp3")
                     srt_path = os.path.join(tmpdir, "subs.srt")
                     voice_code = VOICES[selected_voice_name]
                     rate_str = f"{voice_rate:+d}%"
 
-                    asyncio.run(generate_tts_and_srt(script_text.strip(), voice_code, rate_str, audio_path, srt_path))
+                    asyncio.run(generate_tts_and_srt(script_text.strip(), voice_code, rate_str, voice_path, srt_path))
 
-                    # 3-қадам: Видео + Овоз + Формат + Субтитрни бирлаштириш
+                    # 3-қадам: Агар фон мусиқаси юкланган бўлса, уни овоз билан аралаштириш
+                    final_audio_path = voice_path
+                    if bg_music_file is not None:
+                        music_ext = os.path.splitext(bg_music_file.name)[1] or ".mp3"
+                        bg_path = os.path.join(tmpdir, f"bg_music{music_ext}")
+                        with open(bg_path, "wb") as mf:
+                            mf.write(bg_music_file.read())
+
+                        mixed_audio_path = os.path.join(tmpdir, "mixed_audio.mp3")
+                        vol_factor = music_volume / 100.0
+                        # Диктор овози тўлиқ (1.0), фон мусиқаси пасайтирилган ҳолда ва мусиқа қисқа бўлса такрорланади (-stream_loop -1)
+                        cmd_mix = [
+                            "ffmpeg", "-y",
+                            "-i", voice_path,
+                            "-stream_loop", "-1", "-i", bg_path,
+                            "-filter_complex",
+                            f"[1:a]volume={vol_factor}[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                            "-map", "[aout]",
+                            "-c:a", "libmp3lame", "-b:a", "192k",
+                            mixed_audio_path
+                        ]
+                        subprocess.run(cmd_mix, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        final_audio_path = mixed_audio_path
+
+                    # 4-қадам: Видео + Овоз + Формат + Субтитрни бирлаштириш
                     final_path = os.path.join(tmpdir, "final_video.mp4")
                     filters = []
 
@@ -109,7 +139,7 @@ if st.button("🚀 Тайёр видеони йиғиш", type="primary"):
                             f"subtitles='{escaped_srt}':force_style='FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=30'"
                         )
 
-                    cmd_final = ["ffmpeg", "-y", "-i", merged_path, "-i", audio_path]
+                    cmd_final = ["ffmpeg", "-y", "-i", merged_path, "-i", final_audio_path]
 
                     if filters:
                         cmd_final.extend(["-vf", ",".join(filters)])
@@ -130,7 +160,7 @@ if st.button("🚀 Тайёр видеони йиғиш", type="primary"):
                     with open(final_path, "rb") as out_f:
                         video_bytes = out_f.read()
 
-                    st.success("✅ Тайёр! Видео, овоз ва субтитрлар муваффақиятли бирлаштирилди.")
+                    st.success("✅ Тайёр! Видео, овоз, фон мусиқаси ва субтитрлар муваффақиятли бирлаштирилди.")
                     st.video(video_bytes)
 
                     col_dl1, col_dl2 = st.columns(2)
