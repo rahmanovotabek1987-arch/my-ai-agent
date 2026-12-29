@@ -10,3 +10,4 @@ edge-tts
 langchain-core
 python-dotenv
 langchain-google-genai
+langchain-community
